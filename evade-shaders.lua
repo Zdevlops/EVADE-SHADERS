@@ -383,9 +383,36 @@ local main = new("Frame", {
     BackgroundColor3 = C.bg,
     BorderSizePixel = 0,
     ClipsDescendants = true,
+    Active = true,          -- lets the whole window be dragged, not just the header
 }, fit)
 corner(main, 14)
 border(main, C.line, 1)
+
+-- ---------------- minimized badge ----------------
+-- a small square mark instead of a long title bar
+local MINI = 56
+
+local mini = new("Frame", {
+    Size = UDim2.fromScale(1, 1),
+    BackgroundColor3 = C.bg,
+    BorderSizePixel = 0,
+    Visible = false,
+    Active = true,
+}, fit)
+corner(mini, 14)
+border(mini, C.line, 1)
+
+local miniText = label(mini, "EVS", 13, C.t1, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+miniText.Position = UDim2.new(0, 0, 0, 16)
+miniText.Size = UDim2.new(1, 0, 0, 16)
+
+local miniAccent = new("Frame", {
+    Size = UDim2.fromOffset(16, 2),
+    Position = UDim2.new(0.5, -8, 0, 35),
+    BackgroundColor3 = C.accent,
+    BorderSizePixel = 0,
+}, mini)
+corner(miniAccent, 2)
 
 -- ---------------- sidebar ----------------
 local side = new("Frame", {
@@ -513,6 +540,7 @@ local function sliderControl(parent, cfg)
         BackgroundTransparency = 1,
         Active = true,
     }, wrap)
+    hit:SetAttribute("control", true)
 
     local track = new("Frame", {
         Size = UDim2.new(1, 0, 0, 3),
@@ -598,6 +626,7 @@ local function toggleControl(parent, cfg)
         BorderSizePixel = 0,
         Active = true,
     }, row)
+    sw:SetAttribute("control", true)
     corner(sw, 99)
 
     local knob = new("Frame", {
@@ -1094,42 +1123,130 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- drag the window by its header
+-- drag the window from anywhere on its body
 -- ============================================================
-do
-    local dragging, dragStart, startPos = false, nil, nil
+local dragging, dragStart, startPos = false, nil, nil
+local dragMoved, dragOnMini = false, false
+local setMinimized   -- assigned in boot, used by the drag release handler
 
-    header.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            -- leave the window buttons alone, only drag on empty header space
-            local rightEdge = header.AbsolutePosition.X + header.AbsoluteSize.X - 72
-            if input.Position.X > rightEdge then
-                return
+do
+    -- controls that handle their own input must not start a drag
+    local NO_DRAG = {
+        TextButton = true,
+        ScrollingFrame = true,
+    }
+
+    local function isControl(instance)
+        local node = instance
+        while node and node ~= main and node ~= mini do
+            if NO_DRAG[node.ClassName] then
+                return true
             end
-            dragging = true
-            dragStart = input.Position
-            startPos = fit.Position
+            -- sliders and toggles mark themselves with an attribute
+            if node:GetAttribute("control") then
+                return true
+            end
+            node = node.Parent
         end
-    end)
-    UIS.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        return false
+    end
+
+    -- Which of our objects sits under a screen point? Frames with Active = true
+    -- swallow the press, so a per-frame InputBegan only ever fires on the few
+    -- uncovered spots. Asking the PlayerGui what is actually on top works
+    -- everywhere in the window.
+    local function topObjectAt(x, y)
+        local ok, list = pcall(function()
+            return pg:GetGuiObjectsAtPosition(x, y)
+        end)
+        if not ok or type(list) ~= "table" then
+            return nil
+        end
+        for _, obj in ipairs(list) do
+            -- skip anything inside a hidden branch (the collapsed main, a
+            -- page that is not showing) in case the executor reports it
+            local shown = true
+            local vis = obj
+            while vis and vis ~= gui do
+                if vis:IsA("GuiObject") and vis.Visible == false then
+                    shown = false
+                    break
+                end
+                vis = vis.Parent
+            end
+            local node = obj
+            while node and node ~= gui do
+                node = node.Parent
+            end
+            if shown and node == gui then
+                return obj
+            end
+        end
+        return nil
+    end
+
+    -- the press must land on the window, otherwise clicking in the game
+    -- world would start dragging it
+    local function overWindow(x, y)
+        local p, s = fit.AbsolutePosition, fit.AbsoluteSize
+        if not p or not s then return false end
+        return x >= p.X and x <= p.X + s.X and y >= p.Y and y <= p.Y + s.Y
+    end
+
+    -- gameProcessed is not used here on purpose: an Active frame or a button
+    -- marks the click as processed, which is exactly where a drag has to work.
+    UIS.InputBegan:Connect(function(input)
+        if not gui.Enabled then return end
+        if not (input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch) then
-            local d = input.Position - dragStart
-            -- fit is scaled by UIScale, so screen pixels must be divided
-            -- by that scale to land under the finger
-            local s = uiScale.Scale or 1
-            fit.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + d.X / s,
-                startPos.Y.Scale, startPos.Y.Offset + d.Y / s
-            )
+            return
         end
+        local x, y = input.Position.X, input.Position.Y
+        if isControl(topObjectAt(x, y)) then
+            return
+        end
+        if not overWindow(x, y) then
+            return
+        end
+        dragging = true
+        dragMoved = false
+        dragOnMini = mini.Visible == true
+        dragStart = input.Position
+        startPos = fit.Position
     end)
-    UIS.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
+
+    UIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if not (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            return
         end
+        local d = input.Position - dragStart
+        -- a few pixels of slack so a tap is not read as a drag
+        if math.abs(d.X) > 4 or math.abs(d.Y) > 4 then
+            dragMoved = true
+        end
+        -- fit is scaled by UIScale, so screen pixels must be divided
+        -- by that scale to land under the finger
+        local s = uiScale.Scale or 1
+        fit.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + d.X / s,
+            startPos.Y.Scale, startPos.Y.Offset + d.Y / s
+        )
+    end)
+
+    UIS.InputEnded:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        -- a tap on the badge (no movement) restores the window
+        if dragOnMini and not dragMoved then
+            setMinimized(false)
+        end
+        dragging = false
+        dragOnMini = false
     end)
 end
 
@@ -1172,15 +1289,24 @@ makeTab("Shaders", 58, "grid")
 makeTab("Tools", 100, "lines")
 
 local minimized = false
-iconBtn("−", -64, function()
-    minimized = not minimized
-    fit.Size = UDim2.fromOffset(DESIGN_W, minimized and 44 or DESIGN_H)
-    main.ClipsDescendants = true
+
+function setMinimized(v)
+    minimized = v
+    fit.Size = v and UDim2.fromOffset(MINI, MINI) or UDim2.fromOffset(DESIGN_W, DESIGN_H)
+    main.Visible = not v
+    mini.Visible = v
     refit()
+end
+
+iconBtn("−", -64, function()
+    setMinimized(true)
 end)
 iconBtn("×", -38, function()
     gui.Enabled = false
 end)
+
+-- tapping the badge is handled by the drag system: a tap without
+-- movement restores the window, a drag just moves the badge
 
 setTab("Shaders")
 apply(state, 0.5)
