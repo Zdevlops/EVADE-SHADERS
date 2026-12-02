@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Evade Shaders — In-game UI</title>
+<style>
+  :root{
+    --bg:#0D0D10;
+    --panel:#141417;
+    --card:#1A1A1F;
+    --raise:#202027;
+    --line:rgba(255,255,255,.07);
+    --line2:rgba(255,255,255,.13);
+    --t1:#E9E9EC;
+    --t2:#9A9AA3;
+    --t3:#6B6B75;
+    --accent:#E07A3F;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;min-height:100%}
+  body{
+    font-family:"DejaVu Sans","Droid Sans",sans-serif;
+    background:var(--bg);color:var(--t1);
+    -webkit-font-smoothing:antialiased;
+    -webkit-text-size-adjust:100%;
+    font-variant-numeric:tabular-nums;
+    overflow-x:hidden;
+  }
+  .mono{font-family:"DejaVu Sans Mono",monospace}
+
+  .stage{
+    min-height:100vh;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;
+    padding:20px 12px;
+    background:linear-gradient(180deg,#151519 0%,#0D0D10 45%,#08080A 100%);
+  }
+
+  /* ---------- caption ---------- */
+  .cap{text-align:center;margin-bottom:16px}
+  .cap .k{font-size:10px;color:var(--t3)}
+  .cap h1{font-size:17px;font-weight:600;margin-top:3px}
+  .cap p{font-size:11px;color:var(--t2);margin-top:3px}
+
+  /* ---------- panel 640 × 400, landscape ---------- */
+  .frame{position:relative;display:flex;justify-content:center}
+  .panel{
+    width:640px;height:400px;flex:0 0 auto;
+    display:flex;background:var(--panel);
+    border-radius:14px;overflow:hidden;
+    border:1px solid var(--line2);
+    box-shadow:0 18px 44px rgba(0,0,0,.6);
+  }
+
+  .side{
+    width:88px;flex:0 0 88px;
+    background:#111114;
+    border-right:1px solid var(--line);
+    padding:14px 10px;
+    display:flex;flex-direction:column;gap:4px;
+  }
+  .mark{display:flex;gap:3px;align-items:flex-end;height:26px;margin:0 0 14px 8px;width:26px}
+  .mark i{flex:1;border-radius:1px;background:var(--t1)}
+  .mark i:nth-child(1){height:34%;opacity:.3}
+  .mark i:nth-child(2){height:62%;opacity:.55}
+  .mark i:nth-child(3){height:100%}
+
+  .tab{
+    position:relative;height:36px;border-radius:8px;
+    display:flex;align-items:center;gap:9px;padding:0 10px;
+    font-size:11px;color:var(--t3);
+  }
+  .tab .ico{width:14px;height:14px;flex:0 0 14px;display:block}
+  .tab .ico *{stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  .tab.active{background:var(--raise);color:var(--t1)}
+  .tab.active::before{
+    content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;
+    border-radius:2px;background:var(--accent);
+  }
+  .side .spacer{flex:1}
+  .keycap{
+    font-size:9px;color:var(--t3);text-align:center;
+    border:1px solid var(--line);border-radius:4px;padding:3px 0;margin:0 4px;
+  }
+
+  .content{flex:1;min-width:0;display:flex;flex-direction:column}
+  .head{
+    height:44px;flex:0 0 44px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 12px 0 16px;
+    border-bottom:1px solid var(--line);
+  }
+  .head .tl{min-width:0}
+  .head .t{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .head .s{font-size:10px;color:var(--t3);margin-top:2px}
+  .head .acts{display:flex;gap:4px;flex:0 0 auto}
+  .head .acts i{
+    width:22px;height:22px;border-radius:6px;background:var(--card);
+    display:flex;align-items:center;justify-content:center;
+    font-size:12px;color:var(--t3);font-style:normal;
+  }
+
+  .body{flex:1;min-height:0;padding:12px 16px 14px;display:flex;flex-direction:column}
+  .page{display:flex;flex-direction:column;flex:1;min-height:0}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+
+  /* ---------- shader templates ---------- */
+  .count{font-size:10px;color:var(--t3);margin-bottom:8px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .sh{
+    background:var(--card);border-radius:9px;overflow:hidden;
+    border:1px solid transparent;padding:3px;
+    transition:background-color .15s,border-color .15s;
+  }
+  .sh:hover{background:var(--raise)}
+  .sh.on{border-color:rgba(224,122,63,.55)}
+  .sh .shot{
+    position:relative;border-radius:6px;overflow:hidden;
+    aspect-ratio:16/9;background:#0E0F13;
+  }
+  .sh .shot svg{display:block;width:100%;height:100%}
+  .sh .shot::after{content:"";position:absolute;inset:0;border-radius:6px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+  .sh .nm{font-size:10px;font-weight:500;padding:5px 3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sh .sb{font-size:8.5px;color:var(--t3);padding:1px 3px 3px}
+  .sh.on .sb{color:var(--accent)}
+
+  /* ---------- settings ---------- */
+  .sec{height:18px;display:flex;align-items:center;font-size:9.5px;color:var(--t3);letter-spacing:.04em}
+  .sec.mt{margin-top:6px}
+  .sec:first-child{margin-top:0}
+
+  .sl{height:25px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+  .sl .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;height:12px}
+  .sl .l{font-size:10.5px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sl .v{font-size:9.5px;color:var(--t3);white-space:nowrap;flex:0 0 auto}
+  .sl .tr{position:relative;height:3px;border-radius:2px;background:#2B2B33}
+  .sl .fl{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#5A5A65}
+  .sl .kn{position:absolute;top:50%;width:9px;height:9px;border-radius:50%;background:var(--t1);transform:translate(-50%,-50%)}
+  .sl:hover .fl{background:#7A7A86}
+
+  .tg{height:24px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .tg .l{font-size:10.5px;color:var(--t2)}
+  .sw{width:28px;height:15px;border-radius:8px;background:#2B2B33;position:relative;flex:0 0 28px}
+  .sw.on{background:#5A5A65}
+  .sw i{position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--t1)}
+  .sw.on i{left:15px}
+
+  .btn{
+    height:27px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+    font-size:10px;font-weight:500;white-space:nowrap;cursor:pointer;
+  }
+  .btn.ghost{background:var(--raise);color:var(--t2);border:1px solid var(--line)}
+  .btn.solid{background:var(--t1);color:#131316}
+  .btns{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+
+  .bottom{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+
+  .hidden{display:none!important}
+  .note{margin-top:14px;text-align:center;font-size:9.5px;color:var(--t3)}
+
+  /* ---------- poster: 1920 × 1080 ---------- */
+  body.poster{width:1920px;height:1080px;overflow:hidden}
+  body.poster .stage{width:1920px;height:1080px;min-height:0;padding:0}
+  body.poster .panel{zoom:2.35}
+  body.poster .cap{margin-bottom:0}
+  body.poster .cap h1{font-size:24px}
+  body.poster .note{margin-top:0}
+</style>
+</head>
+<body data-view="shaders">
+
+<div class="stage">
+  <div class="cap">
+    <div class="k">Evade Shaders</div>
+    <h1 id="title">Shaders</h1>
+    <p id="lead">Six shader templates</p>
+  </div>
+
+  <div class="frame">
+    <div class="panel">
+      <aside class="side">
+        <div class="mark"><i></i><i></i><i></i></div>
+
+        <div class="tab active" data-tab="shaders">
+          <svg class="ico" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+          Shaders
+        </div>
+        <div class="tab" data-tab="tools">
+          <svg class="ico" viewBox="0 0 16 16"><path d="M2 4h8M12 4h2M2 8h3M7 8h7M2 12h7M11 12h3"/><circle cx="11" cy="4" r="1.6"/><circle cx="6" cy="8" r="1.6"/><circle cx="10" cy="12" r="1.6"/></svg>
+          Tools
+        </div>
+
+        <div class="spacer"></div>
+        <div class="keycap">RightShift</div>
+      </aside>
+
+      <section class="content">
+        <header class="head">
+          <div class="tl">
+            <div class="t" id="headT">Shader templates</div>
+            <div class="s" id="headS">Pick a look</div>
+          </div>
+          <div class="acts"><i>−</i><i>×</i></div>
+        </header>
+
+        <div class="body">
+          <!-- ===== SHADERS : templates only ===== -->
+          <div class="page" data-page="shaders">
+            <div class="count" id="count">6 templates · click to apply</div>
+            <div class="grid" id="grid"></div>
+          </div>
+
+          <!-- ===== TOOLS : every setting ===== -->
+          <div class="page hidden" data-page="tools">
+            <div class="cols">
+              <div>
+                <div class="sec">Blending</div>
+                <div class="sl">
+                  <div class="r"><span class="l">Bloom intensity</span><span class="v mono">0.65</span></div>
+                  <div class="tr"><div class="fl" style="width:32%"></div><div class="kn" style="left:32%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Bloom size</span><span class="v mono">26</span></div>
+                  <div class="tr"><div class="fl" style="width:43%"></div><div class="kn" style="left:43%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Contrast</span><span class="v mono">0.16</span></div>
+                  <div class="tr"><div class="fl" style="width:51%"></div><div class="kn" style="left:51%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Fade speed</span><span class="v mono">0.25 s</span></div>
+                  <div class="tr"><div class="fl" style="width:14%"></div><div class="kn" style="left:14%"></div></div>
+                </div>
+
+                <div class="sec mt">Warmth</div>
+                <div class="sl">
+                  <div class="r"><span class="l">Color temperature</span><span class="v mono">+0.25</span></div>
+                  <div class="tr"><div class="fl" style="width:62%"></div><div class="kn" style="left:62%"></div></div>
+                </div>
+
+                <div class="btns">
+                  <div class="btn ghost">Remove / restore</div>
+                  <div class="btn solid">Hide UI</div>
+                </div>
+              </div>
+
+              <div>
+                <div class="sec">Lighting</div>
+                <div class="sl">
+                  <div class="r"><span class="l">Brightness</span><span class="v mono">0.06</span></div>
+                  <div class="tr"><div class="fl" style="width:43%"></div><div class="kn" style="left:43%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Saturation</span><span class="v mono">0.20</span></div>
+                  <div class="tr"><div class="fl" style="width:47%"></div><div class="kn" style="left:47%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Sun rays</span><span class="v mono">0.10</span></div>
+                  <div class="tr"><div class="fl" style="width:10%"></div><div class="kn" style="left:10%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Ray spread</span><span class="v mono">0.16</span></div>
+                  <div class="tr"><div class="fl" style="width:16%"></div><div class="kn" style="left:16%"></div></div>
+                </div>
+
+                <div class="sec mt">Atmosphere</div>
+                <div class="sl">
+                  <div class="r"><span class="l">Fog density</span><span class="v mono">0.34</span></div>
+                  <div class="tr"><div class="fl" style="width:34%"></div><div class="kn" style="left:34%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Haze</span><span class="v mono">1.6</span></div>
+                  <div class="tr"><div class="fl" style="width:27%"></div><div class="kn" style="left:27%"></div></div>
+                </div>
+                <div class="sl">
+                  <div class="r"><span class="l">Glare</span><span class="v mono">0.12</span></div>
+                  <div class="tr"><div class="fl" style="width:12%"></div><div class="kn" style="left:12%"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bottom">
+              <div>
+                <div class="sec">Motion</div>
+                <div class="tg"><span class="l">Speed FOV motion</span><span class="sw on"><i></i></span></div>
+                <div class="sl">
+                  <div class="r"><span class="l">Camera FOV</span><span class="v mono">70</span></div>
+                  <div class="tr"><div class="fl" style="width:40%"></div><div class="kn" style="left:40%"></div></div>
+                </div>
+              </div>
+              <div>
+                <div class="sec">Modules</div>
+                <div class="tg"><span class="l">Bloom</span><span class="sw on"><i></i></span></div>
+                <div class="tg"><span class="l">Sun rays</span><span class="sw on"><i></i></span></div>
+                <div class="tg"><span class="l">Atmosphere</span><span class="sw on"><i></i></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="note" id="note">In-game window · 640 × 400</div>
+</div>
+
+<script>
+/* one street scene, graded per template */
+const PRESETS = [
+  { name:"Joevan HD", sub:"Warm cinematic", sky:["#2F3746","#6E7688","#A99C8C"], sun:"#FFF6E2",
+    far:"#272C36", near:"#12151B", road:"#2A2E37", win:"#EFE0C2", lamp:"#FFF0D6" },
+  { name:"Pink Circus", sub:"Magenta dream", sky:["#241636","#713B6C","#C97C9C"], sun:"#FFE9F6",
+    far:"#2B1832", near:"#150E1C", road:"#2C1A2C", win:"#FFD9F0", lamp:"#FFD6F2" },
+  { name:"Sunset Amber", sub:"Golden hour", sky:["#3B2418","#8D5731","#EBA45C"], sun:"#FFF2CE",
+    far:"#2C1E18", near:"#171010", road:"#33231A", win:"#FFDFA8", lamp:"#FFE2B0" },
+  { name:"Tokyo Dusk", sub:"Violet haze", sky:["#181B32","#3C3764","#7E6DA2"], sun:"#E8E2FF",
+    far:"#1B1D2E", near:"#0E0F18", road:"#1E2030", win:"#DCD6FF", lamp:"#E6E0FF" },
+  { name:"Aurora Night", sub:"Cool teal", sky:["#0A1A22","#13434C","#307F7C"], sun:"#D9FFF6",
+    far:"#0F1F23", near:"#070F12", road:"#122227", win:"#CFF7EE", lamp:"#D8FFF6" },
+  { name:"Neon Green", sub:"Hyper vivid", sky:["#101B0D","#2C4C18","#729E30"], sun:"#EBFFC4",
+    far:"#16220F", near:"#0A1208", road:"#16220F", win:"#DDFFAA", lamp:"#E8FFC0" }
+];
+
+function sceneSVG(p, id){
+  const [a,b,c] = p.sky;
+  return `
+  <svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <linearGradient id="sky${id}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${a}"/><stop offset=".58" stop-color="${b}"/><stop offset=".79" stop-color="${c}"/>
+      </linearGradient>
+      <linearGradient id="road${id}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${p.road}"/><stop offset="1" stop-color="#0B0D11"/>
+      </linearGradient>
+      <radialGradient id="glow${id}">
+        <stop offset="0" stop-color="${p.sun}" stop-opacity=".85"/>
+        <stop offset=".5" stop-color="${p.sun}" stop-opacity=".22"/>
+        <stop offset="1" stop-color="${p.sun}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="320" height="180" fill="url(#sky${id})"/>
+    <circle cx="96" cy="104" r="62" fill="url(#glow${id})"/>
+    <circle cx="96" cy="104" r="10" fill="${p.sun}" opacity=".9"/>
+    <g fill="${p.far}">
+      <rect x="0" y="88" width="26" height="40"/><rect x="30" y="74" width="18" height="54"/>
+      <rect x="52" y="94" width="22" height="34"/><rect x="120" y="80" width="16" height="48"/>
+      <rect x="140" y="96" width="26" height="32"/><rect x="170" y="72" width="20" height="56"/>
+      <rect x="194" y="92" width="14" height="36"/><rect x="212" y="82" width="28" height="46"/>
+      <rect x="244" y="98" width="18" height="30"/><rect x="266" y="78" width="22" height="50"/>
+      <rect x="292" y="92" width="28" height="36"/>
+    </g>
+    <g fill="${p.win}" opacity=".55">
+      <rect x="34" y="82" width="3" height="4"/><rect x="41" y="82" width="3" height="4"/>
+      <rect x="34" y="92" width="3" height="4"/><rect x="41" y="98" width="3" height="4"/>
+      <rect x="174" y="80" width="3" height="4"/><rect x="181" y="80" width="3" height="4"/>
+      <rect x="174" y="92" width="3" height="4"/><rect x="181" y="100" width="3" height="4"/>
+      <rect x="217" y="90" width="3" height="4"/><rect x="224" y="90" width="3" height="4"/>
+      <rect x="217" y="102" width="3" height="4"/>
+      <rect x="271" y="86" width="3" height="4"/><rect x="278" y="86" width="3" height="4"/>
+      <rect x="271" y="98" width="3" height="4"/><rect x="278" y="104" width="3" height="4"/>
+    </g>
+    <g fill="${p.near}"><rect x="0" y="56" width="32" height="72"/><rect x="290" y="52" width="30" height="76"/></g>
+    <rect x="0" y="128" width="320" height="52" fill="url(#road${id})"/>
+    <path d="M0 128 H320" stroke="${p.road}" stroke-width="1"/>
+    <g stroke="${p.win}" stroke-width="1.4" opacity=".28">
+      <path d="M160 132 L160 180" stroke-dasharray="5 8"/>
+      <path d="M96 132 L62 180" stroke-dasharray="4 9"/>
+      <path d="M224 132 L258 180" stroke-dasharray="4 9"/>
+    </g>
+    <g stroke="${p.near}" stroke-width="1.8" fill="none"><path d="M266 128 L266 92 L254 88"/></g>
+    <circle cx="253" cy="88" r="10" fill="${p.lamp}" opacity=".13"/>
+    <circle cx="253" cy="88" r="2.4" fill="${p.lamp}" opacity=".95"/>
+    <g fill="#080A0E"><ellipse cx="198" cy="146" rx="5.5" ry="8.5"/><rect x="193.5" y="151" width="9" height="13" rx="3"/></g>
+  </svg>`;
+}
+
+const grid = document.getElementById("grid");
+let activeIndex = 0;
+
+function paintCards(){
+  [...grid.children].forEach((c, i) => {
+    c.classList.toggle("on", i === activeIndex);
+    c.querySelector(".sb").textContent = i === activeIndex ? "Applied" : PRESETS[i].sub;
+  });
+}
+
+PRESETS.forEach((p, i) => {
+  const card = document.createElement("div");
+  card.className = "sh";
+  card.innerHTML =
+    '<div class="shot">' + sceneSVG(p, i) + '</div>' +
+    '<div class="nm">' + p.name + '</div>' +
+    '<div class="sb">' + p.sub + '</div>';
+  card.addEventListener("click", () => { activeIndex = i; paintCards(); });
+  grid.appendChild(card);
+});
+paintCards();
+
+const COPY = {
+  shaders: { title:"Shaders", lead:"Six shader templates", headT:"Shader templates", headS:"Pick a look" },
+  tools:   { title:"Tools",   lead:"Blending, lighting, atmosphere, motion", headT:"Settings", headS:"Tune the active shader" }
+};
+
+function setView(view){
+  if(!COPY[view]) view = "shaders";
+  document.body.dataset.view = view;
+  document.querySelectorAll(".page").forEach(p =>
+    p.classList.toggle("hidden", p.dataset.page !== view));
+  document.querySelectorAll(".tab").forEach(t =>
+    t.classList.toggle("active", t.dataset.tab === view));
+  const c = COPY[view];
+  document.getElementById("title").textContent = c.title;
+  document.getElementById("lead").textContent = c.lead;
+  document.getElementById("headT").textContent = c.headT;
+  document.getElementById("headS").textContent = c.headS;
+}
+
+document.querySelectorAll(".tab").forEach(t => {
+  t.addEventListener("click", () => setView(t.dataset.tab));
+});
+
+/* fit the 640px window onto whatever screen is showing it */
+function fit(){
+  if(document.body.classList.contains("poster")) return;
+  const panel = document.querySelector(".panel");
+  const frame = document.querySelector(".frame");
+  const avail = window.innerWidth - 24;
+  const s = Math.min(1, avail / 640);
+  panel.style.zoom = s;
+  frame.style.width = (640 * s) + "px";
+  frame.style.height = (400 * s) + "px";
+}
+
+const params = new URLSearchParams(location.search);
+if(params.get("poster") === "1") document.body.classList.add("poster");
+setView(params.get("view"));
+fit();
+window.addEventListener("resize", fit);
+</script>
+</body>
+</html>
